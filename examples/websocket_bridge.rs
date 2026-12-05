@@ -71,8 +71,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         smol::block_on(async {
             let tx = ws_tx.clone();
+            let (_out_tx, out_rx) = async_channel::unbounded::<String>();
 
-            let result = connect_websocket(&url, &jid, &password, move |event| {
+            let result = connect_websocket(&url, &jid, &password, out_rx, move |event| {
                 let bridge_event = match event {
                     XmppEvent::Connect => BridgeEvent::WsConnected,
                     XmppEvent::Stanza(xml) => BridgeEvent::WsStanza(xml),

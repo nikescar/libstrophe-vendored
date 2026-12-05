@@ -101,7 +101,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Run async WebSocket connection with SASL authentication
     // Connect event fires AFTER full authentication (SASL + bind)
     smol::block_on(async {
-        connect_websocket(&url, &jid, &password, |event| {
+        let (_tx, rx) = async_channel::unbounded::<String>();
+        connect_websocket(&url, &jid, &password, rx, |event| {
             match event {
                 XmppEvent::Connect => {
                     eprintln!("DEBUG: connected and authenticated");

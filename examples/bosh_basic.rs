@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod common;
-use common::XmppConfig;
+use common::{discover_bosh_url, XmppConfig};
 use libstrophe_vendored::xmpp::{bosh::connect_bosh, XmppEvent};
 use std::process::exit;
 
@@ -84,8 +84,8 @@ fn parse_args() -> (XmppConfig, String) {
         eprintln!("Error: JID and password required\n");
         usage(1);
     }
-    let Some(url) = config.bosh_url.clone().or(url) else {
-        eprintln!("Error: BOSH URL required\n");
+    let Some(url) = config.bosh_url.clone().or(url).or_else(|| discover_bosh_url(&config.jid)) else {
+        eprintln!("Error: BOSH URL required (and host-meta discovery failed)\n");
         usage(1);
     };
     (config, url)

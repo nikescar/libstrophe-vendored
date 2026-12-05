@@ -29,7 +29,7 @@
 #![forbid(unsafe_code)]
 
 mod body;
-mod http;
+pub(crate) mod http;
 
 use self::http::HttpConn;
 use super::auth::{extract_domain_from_jid, Auth, Step};

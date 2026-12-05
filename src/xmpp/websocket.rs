@@ -11,10 +11,12 @@
 //! use libstrophe_vendored::xmpp::{websocket::connect_websocket, XmppEvent};
 //!
 //! smol::block_on(async {
+//!     let (_tx, rx) = async_channel::unbounded::<String>();
 //!     connect_websocket(
 //!         "wss://example.com/xmpp-websocket",
 //!         "user@example.com",
 //!         "password",
+//!         rx,
 //!         |event| !matches!(event, XmppEvent::Disconnect)
 //!     ).await
 //! });
@@ -26,6 +28,7 @@ use super::auth::{extract_domain_from_jid, Auth, Step};
 use super::error::{Error, Result};
 use super::event::XmppEvent;
 use super::net::{self, Transport};
+use async_channel::Receiver;
 use async_tungstenite::{
     tungstenite::{client::IntoClientRequest, protocol::Message},
     WebSocketStream,
@@ -87,40 +90,23 @@ impl Default for WsConnection {
     }
 }
 
-/// Connect to XMPP server via WebSocket (RFC 7395)
+/// Connect to XMPP server via WebSocket (RFC 7395).
 ///
 /// Performs SASL PLAIN, stream restart and resource binding, then fires
-/// [`XmppEvent::Connect`]. Returns [`Error::Auth`] for a `ws://` URL, because
-/// PLAIN would expose the password.
-///
-/// # Arguments
-///
-/// * `url` - WebSocket URL (e.g., `wss://example.com/xmpp-websocket`)
-/// * `jid` - XMPP JID (e.g., `user@example.com`)
-/// * `password` - Authentication password
-/// * `handler` - Event handler; returns `true` to continue, `false` to disconnect
-///
-/// # Example
-///
-/// ```rust,no_run
-/// use libstrophe_vendored::xmpp::{websocket::connect_websocket, XmppEvent};
-///
-/// smol::block_on(async {
-///     connect_websocket("wss://example.com/ws", "user@example.com", "pass", |event| {
-///         match event {
-///             XmppEvent::Connect => { println!("Connected!"); true }
-///             XmppEvent::Stanza(xml) => { println!("Received: {}", xml); true }
-///             XmppEvent::Disconnect => false,
-///             _ => true
-///         }
-///     }).await
-/// });
-/// ```
-pub async fn connect_websocket<F>(url: &str, jid: &str, password: &str, handler: F) -> Result<()>
+/// [`XmppEvent::Connect`].  Stanzas received on `outbound` are sent to the
+/// server after authentication; drop all senders to stop without sending
+/// more stanzas.  Returns [`Error::Auth`] for a plain `ws://` URL.
+pub async fn connect_websocket<F>(
+    url: &str,
+    jid: &str,
+    password: &str,
+    outbound: Receiver<String>,
+    handler: F,
+) -> Result<()>
 where
     F: FnMut(XmppEvent) -> bool,
 {
-    connect_websocket_with(url, jid, password, false, handler).await
+    connect_websocket_with(url, jid, password, outbound, false, handler).await
 }
 
 /// `allow_plaintext` lets crate tests run against a local `ws://` mock server.
@@ -128,6 +114,7 @@ pub(crate) async fn connect_websocket_with<F>(
     url: &str,
     jid: &str,
     password: &str,
+    outbound: Receiver<String>,
     allow_plaintext: bool,
     mut handler: F,
 ) -> Result<()>
@@ -154,7 +141,7 @@ where
         .await
         .map_err(|_| Error::Protocol)?;
 
-    let result = run_websocket_loop(&mut ws, &domain, &mut auth, &mut handler).await;
+    let result = run_websocket_loop(&mut ws, &domain, &mut auth, &outbound, &mut handler).await;
     if let Err(e) = result {
         handler(XmppEvent::Error(e.to_string()));
     }
@@ -162,45 +149,89 @@ where
     result
 }
 
-/// Main WebSocket event loop with authentication
+enum Wake {
+    Frame(Option<std::result::Result<Message, async_tungstenite::tungstenite::Error>>),
+    Outbound(std::result::Result<String, async_channel::RecvError>),
+}
+
 async fn run_websocket_loop<F>(
     ws: &mut WebSocketStream<Transport>,
     domain: &str,
     auth: &mut Auth,
+    outbound: &Receiver<String>,
     handler: &mut F,
 ) -> Result<()>
 where
     F: FnMut(XmppEvent) -> bool,
 {
     send_text(ws, create_open_frame(domain)).await?;
+    let mut outbound_open = true;
 
-    while let Some(msg) = ws.next().await {
-        match msg.map_err(|_| Error::Io)? {
-            Message::Text(text) => match parse_frame(&text)? {
-                FrameType::Open { .. } => {}
-                FrameType::Close => return Ok(()),
-                FrameType::Stanza(xml) if !auth.is_bound() => match auth.on_stanza(&xml)? {
-                    Step::Wait => {}
-                    Step::Send(s) => send_text(ws, s).await?,
-                    Step::Restart => send_text(ws, create_open_frame(domain)).await?,
-                    Step::Bound(_) => {
-                        if !handler(XmppEvent::Connect) {
+    loop {
+        let wake = if auth.is_bound() && outbound_open {
+            smol::future::or(
+                async { Wake::Frame(ws.next().await) },
+                async { Wake::Outbound(outbound.recv().await) },
+            )
+            .await
+        } else {
+            Wake::Frame(ws.next().await)
+        };
+
+        match wake {
+            Wake::Outbound(Ok(stanza)) => {
+                send_text(ws, ensure_client_ns(stanza)).await?;
+            }
+            Wake::Outbound(Err(_)) => {
+                outbound_open = false;
+            }
+            Wake::Frame(None) => return Ok(()),
+            Wake::Frame(Some(msg)) => match msg.map_err(|_| Error::Io)? {
+                Message::Text(text) => match parse_frame(&text)? {
+                    FrameType::Open { .. } => {}
+                    FrameType::Close => return Ok(()),
+                    FrameType::Stanza(xml) if !auth.is_bound() => match auth.on_stanza(&xml)? {
+                        Step::Wait => {}
+                        Step::Send(s) => send_text(ws, s).await?,
+                        Step::Restart => send_text(ws, create_open_frame(domain)).await?,
+                        Step::Bound(_) => {
+                            if !handler(XmppEvent::Connect) {
+                                return close(ws).await;
+                            }
+                        }
+                    },
+                    FrameType::Stanza(xml) => {
+                        if !handler(XmppEvent::Stanza(xml)) {
                             return close(ws).await;
                         }
                     }
                 },
-                FrameType::Stanza(xml) => {
-                    if !handler(XmppEvent::Stanza(xml)) {
-                        return close(ws).await;
-                    }
+                Message::Ping(payload) => {
+                    ws.send(Message::Pong(payload)).await.map_err(|_| Error::Io)?
                 }
+                Message::Close(_) => return Ok(()),
+                _ => {}
             },
-            Message::Ping(payload) => ws.send(Message::Pong(payload)).await.map_err(|_| Error::Io)?,
-            Message::Close(_) => return Ok(()),
-            _ => {} // binary, pong
         }
     }
-    Ok(())
+}
+
+/// Add `xmlns='jabber:client'` to top-level message/presence/iq stanzas that
+/// lack a namespace, so the server accepts them inside the WebSocket stream.
+fn ensure_client_ns(stanza: String) -> String {
+    let t = stanza.trim_start();
+    let Some(n) = t
+        .strip_prefix('<')
+        .and_then(|r| r.find(|c: char| c.is_whitespace() || c == '/' || c == '>'))
+        .map(|i| i + 1)
+    else {
+        return stanza;
+    };
+    let first_tag = &t[..t.find('>').unwrap_or(t.len())];
+    if !matches!(&t[1..n], "message" | "presence" | "iq") || first_tag.contains("xmlns=") {
+        return stanza;
+    }
+    format!("{} xmlns='jabber:client'{}", &t[..n], &t[n..])
 }
 
 async fn send_text(ws: &mut WebSocketStream<Transport>, text: String) -> Result<()> {
@@ -324,9 +355,11 @@ mod tests {
 
     #[test]
     fn plain_ws_is_refused_before_connecting() {
-        let r = smol::block_on(connect_websocket("ws://127.0.0.1:1/ws", "u@example.com", "pw", |_| true));
+        let (_, rx) = async_channel::unbounded::<String>();
+        let r = smol::block_on(connect_websocket("ws://127.0.0.1:1/ws", "u@example.com", "pw", rx, |_| true));
         assert_eq!(r, Err(Error::Auth));
-        let r = smol::block_on(connect_websocket("https://example.com/ws", "u@example.com", "pw", |_| true));
+        let (_, rx) = async_channel::unbounded::<String>();
+        let r = smol::block_on(connect_websocket("https://example.com/ws", "u@example.com", "pw", rx, |_| true));
         assert_eq!(r, Err(Error::Protocol));
     }
 
@@ -410,7 +443,8 @@ mod tests {
 
         let mut events = Vec::new();
         let url = format!("ws://127.0.0.1:{port}/ws");
-        let r = smol::block_on(connect_websocket_with(&url, "u@example.com", "pw", true, |e| {
+        let (_, rx) = async_channel::unbounded::<String>();
+        let r = smol::block_on(connect_websocket_with(&url, "u@example.com", "pw", rx, true, |e| {
             let more = !matches!(e, XmppEvent::Stanza(_));
             events.push(e);
             more

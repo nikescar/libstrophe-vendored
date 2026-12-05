@@ -68,3 +68,11 @@ required-features = ["bosh"]
 [[example]]
 name = "bosh_echo"
 required-features = ["bosh"]
+
+[[example]]
+name = "websocket_sendrecv"
+required-features = ["websocket"]
+
+[[example]]
+name = "bosh_sendrecv"
+required-features = ["bosh"]

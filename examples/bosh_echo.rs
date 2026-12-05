@@ -6,7 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod common;
-use common::XmppConfig;
+use common::{discover_bosh_url, XmppConfig};
 use libstrophe_vendored::xmpp::{bosh::connect_bosh, XmppEvent};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -18,9 +18,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         None,
     );
-    let url = config.bosh_url.clone().or_else(|| args.get(2).cloned());
+    let url = config.bosh_url.clone()
+        .or_else(|| args.get(2).cloned())
+        .or_else(|| discover_bosh_url(&config.jid));
     let (true, Some(url)) = (config.is_valid(), url) else {
-        eprintln!("Usage: bosh_echo <jid> <pass> <https-url>  (or XMPP_JID, XMPP_PASS, XMPP_BOSH_URL)");
+        eprintln!("Usage: bosh_echo <jid> <pass> [<https-url>]  (or XMPP_JID, XMPP_PASS, XMPP_BOSH_URL; URL auto-discovered via host-meta)");
         std::process::exit(1);
     };
 

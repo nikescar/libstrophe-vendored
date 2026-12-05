@@ -39,6 +39,8 @@ mod net;
 
 #[cfg(feature = "bosh")]
 pub mod bosh;
+#[cfg(feature = "async-transport")]
+pub mod host_meta;
 #[cfg(feature = "websocket")]
 pub mod websocket;
 

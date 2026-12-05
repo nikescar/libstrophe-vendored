@@ -1,8 +1,26 @@
 //! Shared configuration utilities for examples
-//!
-//! Provides environment variable support with command-line argument fallback.
 
 use std::env;
+
+/// XEP-0156: fetch `https://{domain}/.well-known/host-meta` and return the BOSH URL.
+/// Returns `None` on any error (network, parse, missing rel).
+#[cfg(any(feature = "bosh", feature = "websocket"))]
+pub fn discover_bosh_url(jid: &str) -> Option<String> {
+    let domain = jid.split_once('@')?.1;
+    smol::block_on(libstrophe_vendored::xmpp::host_meta::discover(domain))
+        .ok()
+        .and_then(|m| m.bosh_url)
+}
+
+/// XEP-0156: fetch `https://{domain}/.well-known/host-meta` and return the WebSocket URL.
+/// Returns `None` on any error (network, parse, missing rel).
+#[cfg(any(feature = "bosh", feature = "websocket"))]
+pub fn discover_ws_url(jid: &str) -> Option<String> {
+    let domain = jid.split_once('@')?.1;
+    smol::block_on(libstrophe_vendored::xmpp::host_meta::discover(domain))
+        .ok()
+        .and_then(|m| m.ws_url)
+}
 
 /// XMPP connection configuration
 #[derive(Debug, Clone)]

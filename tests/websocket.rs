@@ -101,10 +101,12 @@ fn test_connection_state() {
 #[test]
 fn test_websocket_connect() {
     smol::block_on(async {
+        let (_tx, rx) = async_channel::unbounded::<String>();
         let result = connect_websocket(
             "ws://localhost:5280/xmpp-websocket",
             "test@localhost",
             "password",
+            rx,
             |_event| false,
         )
         .await;
@@ -121,7 +123,8 @@ fn live_wss_login() {
     let jid = std::env::var("XMPP_JID").expect("XMPP_JID");
     let pass = std::env::var("XMPP_PASS").expect("XMPP_PASS");
     let mut connected = false;
-    let result = smol::block_on(connect_websocket(&url, &jid, &pass, |e| {
+    let (_tx, rx) = async_channel::unbounded::<String>();
+    let result = smol::block_on(connect_websocket(&url, &jid, &pass, rx, |e| {
         connected |= e == XmppEvent::Connect;
         false
     }));
@@ -138,10 +141,12 @@ fn test_event_handler_connect() {
 
         let mut received_connect = false;
 
+        let (_tx, rx) = async_channel::unbounded::<String>();
         let _result = connect_websocket(
             "ws://localhost:5280/xmpp-websocket",
             "test@localhost",
             "password",
+            rx,
             |event| {
                 if matches!(event, XmppEvent::Connect) {
                     received_connect = true;
@@ -167,10 +172,12 @@ fn test_event_handler_stanza() {
 
         let mut received_stanza = false;
 
+        let (_tx, rx) = async_channel::unbounded::<String>();
         let _result = connect_websocket(
             "ws://localhost:5280/xmpp-websocket",
             "test@localhost",
             "password",
+            rx,
             |event| {
                 if let XmppEvent::Stanza(xml) = event {
                     assert!(!xml.is_empty(), "Stanza should not be empty");
