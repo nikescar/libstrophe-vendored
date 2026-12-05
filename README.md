@@ -38,8 +38,8 @@ libstrophe-vendored = { git = "https://github.com/nikescar/libstrophe-vendored.g
 |---------|---------|-----------------|
 | `tls-rustls` | yes | rustls + ring TLS backend (the only backend; required) |
 | `libstrophe-0_14` | yes | Latest libstrophe API surface |
-| `websocket` | | `xmpp::websocket`: async XMPP over WebSocket (RFC 7395) |
-| `bosh` | | `xmpp::bosh`: async XMPP over BOSH (XEP-0124 / XEP-0206) |
+| `websocket` | | `xmpp::websocket`: async XMPP over WebSocket (RFC 7395); `xmpp::host_meta` for XEP-0156 endpoint discovery |
+| `bosh` | | `xmpp::bosh`: async XMPP over BOSH (XEP-0124 / XEP-0206); `xmpp::host_meta` for XEP-0156 endpoint discovery |
 | `buildtime_bindgen` | | Regenerate `src/ffi.rs` at build time (needs libclang) |
 
 ---
@@ -54,6 +54,11 @@ cargo run --example basic -- --mandatory-tls    # refuse to continue without TLS
 cargo run --example roster                      # print your roster
 cargo run --example bot                         # echo bot with Stream Management reconnect
 
+# WebSocket and BOSH endpoint auto-discovered via XEP-0156 host-meta
+cargo run --features websocket --example websocket_sendrecv -- user@example.com secret
+cargo run --features bosh     --example bosh_sendrecv      -- user@example.com secret
+
+# Or provide the URL explicitly / via env
 XMPP_WS_URL=wss://example.com/xmpp-websocket \
   cargo run --features websocket --example websocket_basic
 
@@ -98,7 +103,7 @@ ctx.run();
 
 > **Heads up:** with default flags, STARTTLS is opportunistic. If the server does not offer `<starttls/>` (or an attacker strips it), libstrophe authenticates over plain TCP, and SASL PLAIN then sends the password readable. Set `ConnFlags::MANDATORY_TLS` on every connection that uses a password.
 
-The WebSocket and BOSH clients share one event type, `XmppEvent { Connect, Stanza, Disconnect, Error }`. BOSH also takes an `async_channel::Receiver<String>` for outbound stanzas:
+Both WebSocket and BOSH share one event type, `XmppEvent { Connect, Stanza, Disconnect, Error }`, and both take an `async_channel::Receiver<String>` for outbound stanzas. Drop all senders to end the session cleanly:
 
 ```rust,no_run
 use libstrophe_vendored::xmpp::{bosh::connect_bosh, XmppEvent};
@@ -136,6 +141,7 @@ Status:
 | [XEP-0078](https://xmpp.org/extensions/xep-0078.html) | Non-SASL Authentication | Built-in, opt-in | `ConnFlags::LEGACY_AUTH`. `jabber:iq:auth` is used only when the server offers no usable SASL mechanism. Obsolete; for very old servers. |
 | [XEP-0114](https://xmpp.org/extensions/xep-0114.html) | Jabber Component Protocol | Built-in | `Connection::connect_component(server, port)` with the SHA-1 `<handshake/>`. See the `component` example. |
 | [XEP-0124](https://xmpp.org/extensions/xep-0124.html) | BOSH | Built-in (Rust, `bosh`) | Session creation, long polling, `rid`/`sid` tracking, in-order processing, same-`rid` retry, terminate. |
+| [XEP-0156](https://xmpp.org/extensions/xep-0156.html) | Discovering Alternative XMPP Connection Methods | Built-in (Rust, `websocket` / `bosh`) | `xmpp::host_meta::discover(domain)` fetches `https://{domain}/.well-known/host-meta` and returns `bosh_url` and `ws_url`. Used automatically by `websocket_sendrecv` and `bosh_sendrecv` when no URL is supplied. |
 | [XEP-0138](https://xmpp.org/extensions/xep-0138.html) | Stream Compression | Unavailable | This build compiles `compression_dummy.c` (no zlib), so `ConnFlags::ENABLE_COMPRESSION` has no effect. |
 | [XEP-0175](https://xmpp.org/extensions/xep-0175.html) | SASL ANONYMOUS | Built-in | Used when the JID has no local part (`example.com`) and the server offers ANONYMOUS. |
 | [XEP-0178](https://xmpp.org/extensions/xep-0178.html) | SASL EXTERNAL with certificates | Unavailable | libstrophe advertises EXTERNAL when `Conn::set_client_cert` is used, but the rustls backend builds its config with `with_no_client_auth()`, so no client certificate is presented. |
@@ -230,6 +236,7 @@ libstrophe-vendored/
 │       ├── event.rs           #   XmppEvent (async transports)
 │       ├── auth.rs            #   sans-I/O SASL PLAIN / restart / bind
 │       ├── net.rs             #   URL parsing, TCP / TLS transport
+│       ├── host_meta.rs       #   XEP-0156 discovery (websocket / bosh)
 │       ├── websocket.rs       #   RFC 7395 client
 │       └── bosh/              #   XEP-0124 / XEP-0206 client
 │           ├── mod.rs         #     session loop, scheduling, retry
@@ -261,8 +268,10 @@ Rust ports of the upstream libstrophe C examples, written without `unsafe`, plus
 | `ffi_connection` | | The raw `ffi` module, no safe wrapper |
 | `websocket_basic` | | WebSocket connection (`websocket` feature) |
 | `websocket_bridge` | | WebSocket thread bridged to a libstrophe event loop |
+| `websocket_sendrecv` | | Interactive WebSocket chat: stdin → server, received `<message>` → stdout; endpoint auto-discovered via XEP-0156 |
 | `bosh_basic` | | BOSH connect and terminate (`bosh` feature) |
 | `bosh_echo` | | BOSH echo bot using the outbound channel |
+| `bosh_sendrecv` | | Interactive BOSH chat: stdin → server, received `<message>` → stdout; endpoint auto-discovered via XEP-0156 |
 
 Differences from the C versions: password prompts echo input, ports parse as decimal only, and missing elements print a message instead of crashing. See [`examples/README.md`](examples/README.md) for per-example usage.
 
