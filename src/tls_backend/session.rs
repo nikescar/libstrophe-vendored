@@ -6,7 +6,7 @@
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 use std::ffi::CString;
-use libc::{c_int, c_void, size_t, ssize_t, EAGAIN};
+use libc::{c_int, c_void, ssize_t, EAGAIN};
 use rustls::{ClientConfig, ClientConnection, RootCertStore};
 use rustls::pki_types::{ServerName, CertificateDer};
 use sha2::{Sha256, Digest};
@@ -31,7 +31,7 @@ impl Read for RawSock {
             libc::read(
                 self.fd,
                 buf.as_mut_ptr() as *mut c_void,
-                buf.len() as size_t,
+                buf.len() as _,
             )
         };
 
@@ -49,7 +49,7 @@ impl Write for RawSock {
             libc::write(
                 self.fd,
                 buf.as_ptr() as *const c_void,
-                buf.len() as size_t,
+                buf.len() as _,
             )
         };
 
@@ -146,20 +146,16 @@ impl TlsSession {
 
     /// Wait for socket readable/writable (mimics OpenSSL _tls_sock_wait)
     fn sock_wait(&self) {
-        use libc::{fd_set, timeval, FD_SET, FD_ZERO};
+        #[cfg(unix)]
         unsafe {
+            use libc::{fd_set, timeval, FD_SET, FD_ZERO};
             let mut rfds: fd_set = std::mem::zeroed();
             let mut wfds: fd_set = std::mem::zeroed();
             FD_ZERO(&mut rfds);
             FD_ZERO(&mut wfds);
             FD_SET(self.sock, &mut rfds);
             FD_SET(self.sock, &mut wfds);
-
-            let mut tv = timeval {
-                tv_sec: 1,
-                tv_usec: 0,
-            };
-
+            let mut tv = timeval { tv_sec: 1, tv_usec: 0 };
             libc::select(
                 self.sock + 1,
                 &mut rfds,
@@ -168,6 +164,9 @@ impl TlsSession {
                 &mut tv,
             );
         }
+        // ponytail: Windows lacks POSIX select/fd_set in libc; brief sleep avoids busy-spin
+        #[cfg(windows)]
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 
     /// Read decrypted data from TLS session
@@ -293,11 +292,11 @@ impl TlsSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::io::RawFd;
 
+    #[cfg(unix)]
     #[test]
     fn test_raw_sock_io() {
-        // Arrange: Create socketpair
+        use std::os::unix::io::RawFd;
         let mut fds = [0 as RawFd, 0 as RawFd];
         let ret = unsafe {
             libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr())
@@ -307,7 +306,6 @@ mod tests {
         let mut sock_a = RawSock::new(fds[0]);
         let mut sock_b = RawSock::new(fds[1]);
 
-        // Act: Write from A, read from B
         let data = b"hello world";
         let written = sock_a.write(data).expect("write failed");
         assert_eq!(written, data.len());
@@ -315,11 +313,9 @@ mod tests {
         let mut buf = [0u8; 128];
         let read = sock_b.read(&mut buf).expect("read failed");
 
-        // Assert: Data matches
         assert_eq!(read, data.len());
         assert_eq!(&buf[..read], data);
 
-        // Cleanup
         unsafe {
             libc::close(fds[0]);
             libc::close(fds[1]);
@@ -328,7 +324,6 @@ mod tests {
 
     #[test]
     fn test_channel_binding_uninitialized() {
-        // Session without handshake has no binding
         let session = TlsSession::new(-1, "test.example.com").unwrap();
         assert!(session.channel_binding_data().is_none());
     }
