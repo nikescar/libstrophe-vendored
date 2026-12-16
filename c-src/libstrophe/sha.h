@@ -46,7 +46,9 @@ extern "C" {
 
 #elif defined(__LITTLE_ENDIAN__) ||                                 \
     (defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
-     __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+     __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) ||                  \
+    defined(_M_IX86) || defined(_M_AMD64) || defined(_M_X64) ||     \
+    defined(_M_ARM64) || defined(_M_ARM)
 
 #define STORE32H(x, y)                         \
     do {                                       \

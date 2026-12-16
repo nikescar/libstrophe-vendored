@@ -13,7 +13,13 @@
 /** @file
  *  Dummy Compression.
  */
+#ifndef _WIN32
 #include <strings.h>
+#else
+#include <string.h>
+#define strcasecmp  _stricmp
+#define strncasecmp _strnicmp
+#endif
 #include <errno.h>
 
 #include "common.h"
