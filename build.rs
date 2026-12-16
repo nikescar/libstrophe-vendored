@@ -119,7 +119,9 @@ fn build_libstrophe(out_dir: &PathBuf) {
     }
 
     // C23 (GCC 15+ default) treats `int (*)()` as `int (*)(void)`, breaking handler.c
+    // MSVC without /std:c11 treats _Static_assert as an external function (LNK2019)
     build.flag_if_supported("-std=gnu11");
+    build.flag_if_supported("/std:c11");
     build.warnings(false);
     build.compile("strophe_vendored");
 
