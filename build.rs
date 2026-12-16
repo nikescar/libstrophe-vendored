@@ -101,6 +101,9 @@ fn build_libstrophe(out_dir: &PathBuf) {
 
     // libstrophe config (hand-rolled, no autoconf)
     build.define("HAVE_EXPAT", "1");
+    // expat is vendored as a static lib; without this, expat.h marks symbols
+    // __declspec(dllimport) on Windows, causing LNK2019 unresolved externals
+    build.define("XML_STATIC", None);
 
     // Platform-specific configuration
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
