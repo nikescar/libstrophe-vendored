@@ -170,6 +170,7 @@ pub struct _xmpp_mem_t {
     >,
     pub userdata: *mut ::std::os::raw::c_void,
 }
+#[cfg(target_pointer_width = "64")]
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of _xmpp_mem_t"][::std::mem::size_of::<_xmpp_mem_t>() - 32usize];
@@ -210,6 +211,7 @@ pub struct _xmpp_log_t {
     pub handler: xmpp_log_handler,
     pub userdata: *mut ::std::os::raw::c_void,
 }
+#[cfg(target_pointer_width = "64")]
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of _xmpp_log_t"][::std::mem::size_of::<_xmpp_log_t>() - 16usize];
@@ -299,6 +301,7 @@ pub struct xmpp_stream_error_t {
     pub text: *mut ::std::os::raw::c_char,
     pub stanza: *mut xmpp_stanza_t,
 }
+#[cfg(target_pointer_width = "64")]
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of xmpp_stream_error_t"][::std::mem::size_of::<xmpp_stream_error_t>() - 24usize];
@@ -1132,6 +1135,7 @@ pub struct __va_list_tag {
     pub overflow_arg_area: *mut ::std::os::raw::c_void,
     pub reg_save_area: *mut ::std::os::raw::c_void,
 }
+#[cfg(target_pointer_width = "64")]
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     ["Size of __va_list_tag"][::std::mem::size_of::<__va_list_tag>() - 24usize];
